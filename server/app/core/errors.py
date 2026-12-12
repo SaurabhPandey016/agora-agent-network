@@ -53,11 +53,16 @@ class RateLimitError(AgoraError):
     status_code = 429
     code = "rate_limited"
 
+    def __init__(self, message: str, retry_after: int) -> None:
+        """Store the number of seconds before the client can retry."""
+        super().__init__(message)
+        self.retry_after = retry_after
+
 
 class SafetyBlockedError(AgoraError):
     """Represent content rejected by a safety policy."""
 
-    status_code = 403
+    status_code = 422
     code = "safety_blocked"
 
 
@@ -89,6 +94,10 @@ async def global_exception_handler(
     finally:
         reset_request_id(token)
 
+    headers = {"X-Request-ID": request_id}
+    if isinstance(exc, RateLimitError):
+        headers["Retry-After"] = str(exc.retry_after)
+
     return JSONResponse(
         status_code=status_code,
         content={
@@ -98,7 +107,7 @@ async def global_exception_handler(
                 "request_id": request_id,
             }
         },
-        headers={"X-Request-ID": request_id},
+        headers=headers,
     )
 
 

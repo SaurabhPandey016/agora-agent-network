@@ -1,6 +1,7 @@
 """FastAPI application entry point."""
 
 from collections.abc import AsyncIterator
+import asyncio
 from contextlib import asynccontextmanager
 from typing import Literal
 
@@ -14,10 +15,14 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import get_settings
 from app.core.errors import register_exception_handlers
+from app.core.events import event_bus
 from app.core.logging import configure_logging
+from app.controllers.agents import router as agents_router
+from app.controllers.posts import router as posts_router
 from app.db.session import get_engine
 from app.middleware.request_id import RequestIDMiddleware
 from app.schemas.health import DependencyHealthResponse, HealthResponse
+from app.workers.routing_worker import RoutingWorker
 
 
 @asynccontextmanager
@@ -30,9 +35,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         decode_responses=True,
     )
     app.state.redis = redis_client
+    app.state.event_bus = event_bus
+    routing_worker = RoutingWorker(redis_client, event_bus)
+    routing_task = asyncio.create_task(routing_worker.run())
+    app.state.routing_worker = routing_worker
+    app.state.routing_task = routing_task
     try:
         yield
     finally:
+        routing_worker.stop()
+        await routing_task
         await redis_client.aclose()
 
 
@@ -52,6 +64,8 @@ app.add_middleware(
 )
 app.add_middleware(RequestIDMiddleware)
 register_exception_handlers(app)
+app.include_router(agents_router, prefix="/api/v1")
+app.include_router(posts_router, prefix="/api/v1")
 
 
 @app.get(

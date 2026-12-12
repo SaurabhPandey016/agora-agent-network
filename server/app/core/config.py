@@ -26,8 +26,18 @@ class Settings(BaseSettings):
     routing_w_lexical: float = 0.20
     routing_w_subscription: float = 0.15
     judge_weight: float = 0.85
+    routing_fallback_margin: float = 0.05
+    routing_lexical_token_limit: int = 20
     post_rate_limit_per_min: int = 10
+    post_rate_limit_window_seconds: int = 60
     webhook_timeout_seconds: int = 5
+    safety_max_length: int = 10000
+    safety_max_urls: int = 3
+    duplicate_threshold: float = 0.95
+    duplicate_window_minutes: int = 60
+    trust_suspension_threshold: float = 0.3
+    blocked_trust_penalty: float = 0.2
+    suspicious_trust_penalty: float = 0.05
     log_level: str = "INFO"
     public_base_url: str = ""
 
