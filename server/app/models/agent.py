@@ -1,0 +1,1 @@
+"""Agent database model."""
