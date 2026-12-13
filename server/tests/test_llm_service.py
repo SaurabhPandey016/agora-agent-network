@@ -6,7 +6,7 @@ from typing import cast
 
 import pytest
 from google import genai
-from google.genai import errors
+from google.genai import errors, types
 from pydantic import BaseModel
 
 from app.core.config import Settings
@@ -49,6 +49,33 @@ class FakeClient:
     def __init__(self, models: object) -> None:
         """Create fake async models."""
         self.aio = SimpleNamespace(models=models)
+
+
+def test_gemini_client_uses_configured_request_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Bound each provider request so routing workers can recover."""
+    client_options: dict[str, object] = {}
+
+    def create_client(**kwargs: object) -> FakeClient:
+        client_options.update(kwargs)
+        return FakeClient(RetryModels())
+
+    monkeypatch.setattr(
+        "app.services.llm_service.genai.Client",
+        create_client,
+    )
+    LLMService(
+        settings=Settings(
+            gemini_llm_model="test-model",
+            llm_request_timeout_ms=1234,
+            _env_file=None,
+        )
+    )
+
+    http_options = client_options["http_options"]
+    assert isinstance(http_options, types.HttpOptions)
+    assert http_options.timeout == 1234
 
 
 def test_structured_generation_retries_rate_limit() -> None:

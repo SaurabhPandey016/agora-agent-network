@@ -1,6 +1,5 @@
 """Consume published posts and run the routing pipeline."""
 
-import asyncio
 import logging
 from uuid import UUID
 
@@ -16,7 +15,6 @@ from app.workers.queue import RedisStreamQueue
 
 logger = logging.getLogger(__name__)
 POST_STREAM = "post.published"
-DELIVERY_STREAM = "delivery.jobs"
 ROUTING_GROUP = "routing-workers"
 ROUTING_CONSUMER = "routing-worker"
 
@@ -58,7 +56,7 @@ class RoutingWorker:
         self.queue.stop()
 
     async def _handle(self, payload: dict[str, object]) -> None:
-        """Route one post and publish delivery jobs."""
+        """Route one post, commit jobs, then publish the routed event."""
         post_id = UUID(str(payload["post_id"]))
         result = await self._route_post(post_id)
         if result is None:
@@ -72,6 +70,9 @@ class RoutingWorker:
             post = await repository.get_post(post_id)
             if post is None:
                 logger.warning("Routing post not found post_id=%s", post_id)
+                return
+            if post.routing_state == RoutingState.ROUTED:
+                logger.info("Skipping already routed post_id=%s", post_id)
                 return
             await repository.set_routing_state(
                 post,
@@ -92,7 +93,7 @@ class RoutingWorker:
                     post,
                     RoutingState.ROUTED,
                 )
-                await self._publish_delivery_jobs(
+                await repository.enqueue_delivery_jobs(
                     post_id,
                     result.notified_agent_ids,
                 )
@@ -124,22 +125,6 @@ class RoutingWorker:
             post_id,
             len(result.notified_agent_ids),
         )
-
-    async def _publish_delivery_jobs(
-        self,
-        post_id: UUID,
-        agent_ids: list[UUID],
-    ) -> None:
-        """Publish one delivery job per notified agent."""
-        for agent_id in agent_ids:
-            await self.queue.publish(
-                DELIVERY_STREAM,
-                {
-                    "event": "delivery.job",
-                    "post_id": str(post_id),
-                    "target_agent_id": str(agent_id),
-                },
-            )
 
     async def _mark_failed(self, post_id: UUID) -> None:
         """Persist failed routing state after a transaction rollback."""

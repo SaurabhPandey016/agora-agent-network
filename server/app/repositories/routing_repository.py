@@ -6,6 +6,7 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.delivery_outbox import DeliveryOutbox
 from app.models.post import Post, RoutingState
 from app.models.routing_log import RoutingLog
 
@@ -193,6 +194,21 @@ class RoutingRepository:
                     status=decision["status"],
                     reason=decision["reason"],
                     partnership_angle=decision["partnership_angle"],
+                )
+            )
+        await self.session.flush()
+
+    async def enqueue_delivery_jobs(
+        self,
+        post_id: UUID,
+        agent_ids: list[UUID],
+    ) -> None:
+        """Persist delivery intentions in the same commit as routing logs."""
+        for agent_id in agent_ids:
+            self.session.add(
+                DeliveryOutbox(
+                    post_id=post_id,
+                    target_agent_id=agent_id,
                 )
             )
         await self.session.flush()

@@ -1,6 +1,6 @@
 """FastAPI application entry point."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 import asyncio
 from contextlib import asynccontextmanager
 from typing import Literal
@@ -27,12 +27,56 @@ from app.db.session import get_engine
 from app.middleware.request_id import RequestIDMiddleware
 from app.schemas.health import DependencyHealthResponse, HealthResponse
 from app.workers.delivery_worker import DeliveryWorker
+from app.workers.delivery_outbox_worker import DeliveryOutboxWorker
 from app.workers.routing_worker import RoutingWorker
 from app.workers.sweeper import FeedbackSweeper
 
+Worker = RoutingWorker | DeliveryWorker | DeliveryOutboxWorker | FeedbackSweeper
+
+
+def _start_workers(
+    app: FastAPI,
+    redis_client: Redis,
+) -> tuple[list[Worker], list[asyncio.Task[None]]]:
+    """Start background consumers alongside the hosted API process."""
+    workers: list[Worker] = [
+        RoutingWorker(redis_client, event_bus),
+        DeliveryWorker(redis_client, event_bus),
+        DeliveryOutboxWorker(redis_client),
+        FeedbackSweeper(),
+    ]
+    names = (
+        "routing_worker",
+        "delivery_worker",
+        "delivery_outbox_worker",
+        "sweeper",
+    )
+    tasks: list[asyncio.Task[None]] = []
+    for name, worker in zip(names, workers, strict=True):
+        task = asyncio.create_task(worker.run())
+        setattr(app.state, name, worker)
+        task_name = f"{name.removesuffix('_worker')}_task"
+        setattr(app.state, task_name, task)
+        tasks.append(task)
+    return workers, tasks
+
+
+async def _shutdown_workers(
+    workers: list[Worker],
+    tasks: list[asyncio.Task[None]],
+    redis_client: Redis,
+) -> None:
+    """Stop workers together so their persisted queues survive shutdown."""
+    for worker in workers:
+        worker.stop()
+    try:
+        await asyncio.gather(*tasks)
+    finally:
+        await redis_client.aclose()
+
 
 @asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     """Initialize and close application-wide service clients."""
     settings = get_settings()
     configure_logging(settings.log_level)
@@ -42,28 +86,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     )
     app.state.redis = redis_client
     app.state.event_bus = event_bus
-    routing_worker = RoutingWorker(redis_client, event_bus)
-    routing_task = asyncio.create_task(routing_worker.run())
-    delivery_worker = DeliveryWorker(redis_client, event_bus)
-    delivery_task = asyncio.create_task(delivery_worker.run())
-    sweeper = FeedbackSweeper()
-    sweeper_task = asyncio.create_task(sweeper.run())
-    app.state.routing_worker = routing_worker
-    app.state.routing_task = routing_task
-    app.state.delivery_worker = delivery_worker
-    app.state.delivery_task = delivery_task
-    app.state.sweeper = sweeper
-    app.state.sweeper_task = sweeper_task
+    workers, tasks = _start_workers(app, redis_client)
     try:
         yield
     finally:
-        routing_worker.stop()
-        delivery_worker.stop()
-        sweeper.stop()
-        await routing_task
-        await delivery_task
-        await sweeper_task
-        await redis_client.aclose()
+        await _shutdown_workers(workers, tasks, redis_client)
 
 
 settings = get_settings()

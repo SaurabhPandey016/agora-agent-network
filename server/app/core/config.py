@@ -2,9 +2,11 @@
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Self
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
 
 
 class Settings(BaseSettings):
@@ -17,6 +19,7 @@ class Settings(BaseSettings):
     gemini_embed_model: str = "gemini-embedding-001"
     gemini_embed_dim: int = 768
     gemini_llm_model: str = ""
+    llm_request_timeout_ms: int = 30000
     llm_retry_attempts: int = 3
     llm_retry_wait_seconds: float = 1.0
     llm_retry_max_seconds: float = 4.0
@@ -73,6 +76,8 @@ class Settings(BaseSettings):
     delivery_circuit_failure_threshold: int = 5
     delivery_circuit_open_seconds: int = 300
     delivery_retry_backoff_seconds: float = 1.0
+    delivery_outbox_poll_seconds: int = 2
+    delivery_outbox_batch_size: int = 100
     sse_heartbeat_seconds: int = 15
     event_queue_maxsize: int = 100
     log_level: str = "INFO"
@@ -88,12 +93,45 @@ class Settings(BaseSettings):
     @field_validator("database_url", mode="before")
     @classmethod
     def normalize_database_url(cls, value: str) -> str:
-        """Convert standard PostgreSQL URLs to the asyncpg SQLAlchemy dialect."""
-        if value.startswith("postgresql://"):
-            return value.replace("postgresql://", "postgresql+asyncpg://", 1)
-        if value.startswith("postgres://"):
-            return value.replace("postgres://", "postgresql+asyncpg://", 1)
-        return value
+        """Adapt hosted PostgreSQL URLs to asyncpg's driver and TLS options."""
+        if not value:
+            return value
+        url = make_url(value)
+        if url.drivername in {"postgres", "postgresql"}:
+            url = url.set(drivername="postgresql+asyncpg")
+        query = dict(url.query)
+        sslmode = query.pop("sslmode", None)
+        if sslmode is not None:
+            query.setdefault("ssl", sslmode)
+        return url.set(query=query).render_as_string(hide_password=False)
+
+    @model_validator(mode="after")
+    def validate_production_configuration(self) -> Self:
+        """Fail at startup when production lacks required service settings."""
+        if self.env.strip().lower() != "production":
+            return self
+        required = {
+            "DATABASE_URL": self.database_url,
+            "REDIS_URL": self.redis_url,
+            "GEMINI_API_KEY": self.gemini_api_key,
+            "GEMINI_LLM_MODEL": self.gemini_llm_model,
+            "ADMIN_TOKEN": self.admin_token,
+            "CORS_ORIGINS": self.cors_origins,
+            "PUBLIC_BASE_URL": self.public_base_url,
+        }
+        missing = [
+            name for name, value in required.items()
+            if not value.strip()
+        ]
+        if missing:
+            raise ValueError(
+                "Missing production settings: " + ", ".join(missing)
+            )
+        if "*" in self.cors_origins_list:
+            raise ValueError(
+                "CORS_ORIGINS must list explicit production origins"
+            )
+        return self
 
     @property
     def cors_origins_list(self) -> list[str]:

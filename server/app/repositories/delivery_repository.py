@@ -1,7 +1,7 @@
 """Database operations for delivery jobs and delivery records."""
 
 from datetime import datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,6 +18,10 @@ class DeliveryRepository:
     def __init__(self, session: AsyncSession) -> None:
         """Bind repository operations to a request session."""
         self.session = session
+
+    async def get_delivery(self, delivery_id: UUID) -> Delivery | None:
+        """Find a previously committed job before repeating side effects."""
+        return await self.session.get(Delivery, delivery_id)
 
     async def get_context(
         self,
@@ -45,9 +49,11 @@ class DeliveryRepository:
         self,
         post_id: UUID,
         target_agent_id: UUID,
+        delivery_id: UUID | None = None,
     ) -> Delivery:
-        """Create a pending delivery row."""
+        """Create a pending row with a stable ID for outbox retries."""
         delivery = Delivery(
+            id=delivery_id or uuid4(),
             post_id=post_id,
             target_agent_id=target_agent_id,
             status=DeliveryStatus.PENDING,

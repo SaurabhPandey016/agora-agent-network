@@ -52,7 +52,7 @@ class RedisStreamQueue:
             await self.redis.xgroup_create(
                 stream,
                 group,
-                id="$",
+                id="0-0",
                 mkstream=True,
             )
         except ResponseError as exc:
@@ -70,13 +70,17 @@ class RedisStreamQueue:
         while not self._stop_event.is_set():
             try:
                 await self.ensure_group(stream, group)
-                entries = await self.redis.xreadgroup(
+                entries = await self._read_pending(
+                    stream,
                     group,
                     consumer,
-                    streams={stream: ">"},
-                    count=1,
-                    block=self.block_ms,
                 )
+                if not entries:
+                    entries = await self._read_new(
+                        stream,
+                        group,
+                        consumer,
+                    )
             except TimeoutError:
                 continue
             except Exception:
@@ -88,17 +92,61 @@ class RedisStreamQueue:
                 continue
             for _, messages in entries:
                 for message_id, raw in messages:
-                    await self._handle_message(
-                        stream,
-                        group,
-                        message_id,
-                        raw,
-                        handler,
-                    )
+                    try:
+                        await self._handle_message(
+                            stream,
+                            group,
+                            message_id,
+                            raw,
+                            handler,
+                        )
+                    except Exception:
+                        logger.exception(
+                            "Redis stream message processing failed",
+                            extra={
+                                "stream": stream,
+                                "message_id": message_id,
+                            },
+                        )
+                        await asyncio.sleep(self.error_retry_seconds)
 
     def stop(self) -> None:
         """Request graceful termination after the current block."""
         self._stop_event.set()
+
+    async def _read_pending(
+        self,
+        stream: str,
+        group: str,
+        consumer: str,
+    ) -> list[tuple[str, list[tuple[str, dict[str, Any]]]]]:
+        """Resume this consumer's unacknowledged messages after restart."""
+        entries = await self.redis.xreadgroup(
+            group,
+            consumer,
+            streams={stream: "0"},
+            count=1,
+        )
+        return [
+            (stream_name, messages)
+            for stream_name, messages in entries
+            if messages
+        ]
+
+    async def _read_new(
+        self,
+        stream: str,
+        group: str,
+        consumer: str,
+    ) -> list[tuple[str, list[tuple[str, dict[str, Any]]]]]:
+        """Block for new messages only after pending work is drained."""
+        return await self.redis.xreadgroup(
+            group,
+            consumer,
+            streams={stream: ">"},
+            count=1,
+            block=self.block_ms,
+        )
 
     async def _handle_message(
         self,
@@ -109,7 +157,22 @@ class RedisStreamQueue:
         handler: PayloadHandler,
     ) -> None:
         """Run a handler and route failures through retry/dead-letter."""
-        payload = json.loads(raw["payload"])
+        try:
+            payload = json.loads(raw["payload"])
+            if not isinstance(payload, dict):
+                raise ValueError("Stream payload must be a JSON object")
+        except (KeyError, TypeError, json.JSONDecodeError, ValueError):
+            logger.exception(
+                "Invalid Redis stream payload",
+                extra={"stream": stream, "message_id": message_id},
+            )
+            await self._dead_letter(
+                stream,
+                {"invalid_payload": True},
+                1,
+            )
+            await self.redis.xack(stream, group, message_id)
+            return
         attempt = int(payload.get("retry_count", 0)) + 1
         try:
             await handler(payload)

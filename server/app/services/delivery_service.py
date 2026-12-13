@@ -38,8 +38,13 @@ class DeliveryService:
         self,
         post_id: UUID,
         target_agent_id: UUID,
+        delivery_id: UUID | None = None,
     ) -> Delivery | None:
-        """Process one delivery job."""
+        """Process a job once, reusing its stable outbox delivery ID."""
+        if delivery_id is not None:
+            existing = await self.repository.get_delivery(delivery_id)
+            if existing is not None:
+                return existing
         context = await self.repository.get_context(
             post_id,
             target_agent_id,
@@ -50,6 +55,7 @@ class DeliveryService:
         delivery = await self.repository.create_delivery(
             post_id,
             target_agent_id,
+            delivery_id,
         )
         if target.delivery_mode.value == "internal":
             return await self._handle_internal(

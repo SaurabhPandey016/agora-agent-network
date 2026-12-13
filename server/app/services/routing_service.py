@@ -258,9 +258,12 @@ class RoutingService:
                 "0.5 to 0.74 tangential, below 0.5 unrelated. "
                 "Be conservative: spam is worse than a missed match."
                 "For discount, cashback, sale, or festive offers, "
-                "payment companies and banks can co-sponsor through "
-                "UPI, card, EMI, or cashback partnerships. Score such "
-                "a clear payment or banking tie at least 0.8."
+                "treat banks and payment platforms as co-marketing "
+                "partners when their manifesto includes merchant offers, "
+                "UPI or card rewards, EMI, or cashback. This is a clear "
+                "commercial tie even when the post does not name a payment "
+                "method; score these candidates at least 0.9. Do not apply "
+                "this rule to unrelated industries or direct competitors."
             ),
             response_model=JudgeResponse,
             temperature=0.0,

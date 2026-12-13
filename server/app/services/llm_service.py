@@ -38,7 +38,10 @@ class LLMService:
         """Create a Gemini client and retry configuration."""
         self.settings = settings or get_settings()
         self.client = client or genai.Client(
-            api_key=self.settings.gemini_api_key
+            api_key=self.settings.gemini_api_key,
+            http_options=types.HttpOptions(
+                timeout=self.settings.llm_request_timeout_ms
+            ),
         )
         self.retry_wait_seconds = (
             retry_wait_seconds
