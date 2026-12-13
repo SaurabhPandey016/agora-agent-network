@@ -8,6 +8,8 @@ from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 
+GEMINI_VECTOR_DIMENSIONS = 768
+
 
 class Settings(BaseSettings):
     """Define validated environment settings shared across the application."""
@@ -17,7 +19,7 @@ class Settings(BaseSettings):
     redis_url: str = ""
     gemini_api_key: str = ""
     gemini_embed_model: str = "gemini-embedding-001"
-    gemini_embed_dim: int = 768
+    gemini_embed_dim: int = GEMINI_VECTOR_DIMENSIONS
     gemini_llm_model: str = ""
     llm_request_timeout_ms: int = 30000
     llm_retry_attempts: int = 3
@@ -104,6 +106,16 @@ class Settings(BaseSettings):
         if sslmode is not None:
             query.setdefault("ssl", sslmode)
         return url.set(query=query).render_as_string(hide_password=False)
+
+    @field_validator("gemini_embed_dim")
+    @classmethod
+    def validate_embedding_dimension(cls, value: int) -> int:
+        """Keep generated vectors compatible with the fixed pgvector schema."""
+        if value != GEMINI_VECTOR_DIMENSIONS:
+            raise ValueError(
+                f"GEMINI_EMBED_DIM must be {GEMINI_VECTOR_DIMENSIONS}"
+            )
+        return value
 
     @model_validator(mode="after")
     def validate_production_configuration(self) -> Self:

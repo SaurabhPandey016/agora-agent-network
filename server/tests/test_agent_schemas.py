@@ -4,7 +4,7 @@ import pytest
 from pydantic import ValidationError
 
 from app.models.agent import DeliveryMode
-from app.schemas.agent import AgentRegistrationRequest
+from app.schemas.agent import AgentRegistrationRequest, AgentResponse
 
 
 def valid_registration() -> dict[str, object]:
@@ -35,6 +35,10 @@ def test_registration_accepts_valid_webhook_payload() -> None:
         ("company_name", "A"),
         ("interest_manifesto", "too short"),
         ("webhook_url", "http://example.com/hooks/agora"),
+        ("webhook_url", "https://"),
+        ("webhook_url", "https://user:pass@example.com/hooks/agora"),
+        ("webhook_url", "https://example.com:bad/hooks/agora"),
+        ("webhook_url", "https://example.com/hooks/agora#fragment"),
     ],
 )
 def test_registration_rejects_invalid_fields(
@@ -54,3 +58,8 @@ def test_webhook_delivery_requires_url() -> None:
     payload["webhook_url"] = None
     with pytest.raises(ValidationError):
         AgentRegistrationRequest(**payload)
+
+
+def test_agent_response_does_not_expose_webhook_url() -> None:
+    """Keep configured outbound destinations out of public profile responses."""
+    assert "webhook_url" not in AgentResponse.model_fields

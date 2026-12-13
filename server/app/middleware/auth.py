@@ -1,6 +1,7 @@
 """Authentication dependencies for API keys and administrative tokens."""
 
-from fastapi import Depends, Header
+from fastapi import Depends, Security
+from fastapi.security import APIKeyHeader
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
@@ -10,9 +11,20 @@ from app.db.session import get_db
 from app.models.agent import Agent, AgentStatus
 from app.repositories.agent_repository import AgentRepository
 
+agent_api_key_header = APIKeyHeader(
+    name="X-API-Key",
+    scheme_name="AgentAPIKey",
+    auto_error=False,
+)
+admin_token_header = APIKeyHeader(
+    name="X-Admin-Token",
+    scheme_name="AdminToken",
+    auto_error=False,
+)
+
 
 async def get_current_agent(
-    api_key: str | None = Header(default=None, alias="X-API-Key"),
+    api_key: str | None = Security(agent_api_key_header),
     session: AsyncSession = Depends(get_db),
 ) -> Agent:
     """Resolve an active agent from the supplied API key."""
@@ -30,10 +42,7 @@ async def get_current_agent(
 
 
 def require_admin(
-    admin_token: str | None = Header(
-        default=None,
-        alias="X-Admin-Token",
-    ),
+    admin_token: str | None = Security(admin_token_header),
 ) -> None:
     """Require the configured administrative token."""
     expected = get_settings().admin_token

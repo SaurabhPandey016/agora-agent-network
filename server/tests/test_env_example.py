@@ -54,6 +54,12 @@ def test_supabase_sslmode_is_normalized_for_asyncpg() -> None:
     assert "sslmode=" not in settings.database_url
 
 
+def test_embedding_dimension_matches_database_schema() -> None:
+    """Reject dimensions incompatible with the fixed vector column."""
+    with pytest.raises(ValidationError, match="GEMINI_EMBED_DIM must be 768"):
+        Settings(gemini_embed_dim=384, _env_file=None)
+
+
 def test_production_configuration_rejects_missing_service_settings() -> None:
     """Prevent a hosted API from starting with empty dependency settings."""
     with pytest.raises(ValidationError, match="DATABASE_URL"):

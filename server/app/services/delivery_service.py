@@ -274,7 +274,7 @@ class DeliveryService:
                 f"Webhook returned HTTP {response.status_code}"
             )
         except httpx.RequestError as exc:
-            return None, str(exc)
+            return None, f"Webhook request failed ({type(exc).__name__})"
 
     async def _circuit_is_open(self, agent_id: UUID) -> bool:
         """Return whether the per-agent circuit is open."""

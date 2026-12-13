@@ -90,6 +90,10 @@ class Post(Base):
         default=dict,
         server_default="'{}'::jsonb",
     )
+    is_demo: Mapped[bool] = mapped_column(
+        default=False,
+        server_default="false",
+    )
     expires_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True),
     )

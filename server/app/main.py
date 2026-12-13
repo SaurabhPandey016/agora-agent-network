@@ -1,7 +1,8 @@
 """FastAPI application entry point."""
 
-from collections.abc import AsyncGenerator
 import asyncio
+import logging
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from typing import Literal
 
@@ -31,7 +32,46 @@ from app.workers.delivery_outbox_worker import DeliveryOutboxWorker
 from app.workers.routing_worker import RoutingWorker
 from app.workers.sweeper import FeedbackSweeper
 
-Worker = RoutingWorker | DeliveryWorker | DeliveryOutboxWorker | FeedbackSweeper
+Worker = (
+    RoutingWorker
+    | DeliveryWorker
+    | DeliveryOutboxWorker
+    | FeedbackSweeper
+)
+logger = logging.getLogger(__name__)
+
+
+async def _supervise_worker(
+    name: str,
+    worker: Worker,
+    shutdown_event: asyncio.Event,
+    retry_seconds: int,
+) -> None:
+    """Restart a failed background task so one worker cannot silently die."""
+    while not shutdown_event.is_set():
+        try:
+            await worker.run()
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception(
+                "Background worker exited; restarting",
+                extra={"worker": name},
+            )
+        else:
+            if shutdown_event.is_set():
+                return
+            logger.error(
+                "Background worker stopped unexpectedly; restarting",
+                extra={"worker": name},
+            )
+        try:
+            await asyncio.wait_for(
+                shutdown_event.wait(),
+                timeout=retry_seconds,
+            )
+        except TimeoutError:
+            continue
 
 
 def _start_workers(
@@ -51,9 +91,18 @@ def _start_workers(
         "delivery_outbox_worker",
         "sweeper",
     )
+    shutdown_event = asyncio.Event()
+    app.state.worker_shutdown_event = shutdown_event
     tasks: list[asyncio.Task[None]] = []
     for name, worker in zip(names, workers, strict=True):
-        task = asyncio.create_task(worker.run())
+        task = asyncio.create_task(
+            _supervise_worker(
+                name,
+                worker,
+                shutdown_event,
+                get_settings().worker_error_retry_seconds,
+            )
+        )
         setattr(app.state, name, worker)
         task_name = f"{name.removesuffix('_worker')}_task"
         setattr(app.state, task_name, task)
@@ -65,8 +114,10 @@ async def _shutdown_workers(
     workers: list[Worker],
     tasks: list[asyncio.Task[None]],
     redis_client: Redis,
+    shutdown_event: asyncio.Event,
 ) -> None:
     """Stop workers together so their persisted queues survive shutdown."""
+    shutdown_event.set()
     for worker in workers:
         worker.stop()
     try:
@@ -90,7 +141,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     try:
         yield
     finally:
-        await _shutdown_workers(workers, tasks, redis_client)
+        await _shutdown_workers(
+            workers,
+            tasks,
+            redis_client,
+            app.state.worker_shutdown_event,
+        )
 
 
 settings = get_settings()

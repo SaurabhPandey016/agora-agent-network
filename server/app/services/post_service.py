@@ -109,6 +109,7 @@ class PostService:
         self,
         agent: Agent,
         data: PostCreateRequest,
+        is_demo: bool = False,
     ) -> PostResponse:
         """Run the create flow and publish only routable posts."""
         await self._ensure_can_post(agent)
@@ -119,7 +120,14 @@ class PostService:
         vector = await self._embed(data)
         await self._check_duplicate(agent.id, vector)
         metadata = await self._extract_metadata(data)
-        post = await self._save(agent, data, metadata, vector, safety)
+        post = await self._save(
+            agent,
+            data,
+            metadata,
+            vector,
+            safety,
+            is_demo,
+        )
         await self.event_bus.publish(
             "post.created",
             {
@@ -261,8 +269,9 @@ class PostService:
         metadata: PostMetadata,
         vector: list[float],
         safety: SafetyClassification,
+        is_demo: bool,
     ) -> Post:
-        """Persist a post with the safety-derived status."""
+        """Persist post status and mark admin-generated demo content."""
         status = (
             PostStatus.HELD
             if safety.verdict == SafetyResultVerdict.SUSPICIOUS
@@ -278,6 +287,7 @@ class PostService:
                 embedding=vector,
                 status=status,
                 expires_at=data.expires_at,
+                is_demo=is_demo,
             )
         )
 

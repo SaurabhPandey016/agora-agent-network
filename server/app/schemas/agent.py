@@ -2,12 +2,41 @@
 
 from datetime import datetime
 from typing import Literal
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.agent import AgentStatus, DeliveryMode
 from app.models.post import PostIntent
+
+
+def _validate_webhook_url(value: str | None) -> str | None:
+    """Reject malformed webhook URLs before storing outbound destinations."""
+    if value is None:
+        return None
+    try:
+        parsed = urlsplit(value)
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("webhook_url must be a valid HTTPS URL") from exc
+    if (
+        parsed.scheme.lower() != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.fragment
+        or port == 0
+        or any(
+            not character.isprintable() or character.isspace()
+            for character in value
+        )
+    ):
+        raise ValueError(
+            "webhook_url must be an absolute HTTPS URL without "
+            "credentials or fragment"
+        )
+    return value
 
 
 class AgentRegistrationRequest(BaseModel):
@@ -25,10 +54,8 @@ class AgentRegistrationRequest(BaseModel):
     @field_validator("webhook_url")
     @classmethod
     def validate_webhook_url(cls, value: str | None) -> str | None:
-        """Require HTTPS for every supplied webhook URL."""
-        if value is not None and not value.lower().startswith("https://"):
-            raise ValueError("webhook_url must use HTTPS")
-        return value
+        """Require a safe URL shape for outbound webhook delivery."""
+        return _validate_webhook_url(value)
 
     @model_validator(mode="after")
     def validate_webhook_requirement(self) -> "AgentRegistrationRequest":
@@ -56,10 +83,8 @@ class AgentUpdateRequest(BaseModel):
     @field_validator("webhook_url")
     @classmethod
     def validate_webhook_url(cls, value: str | None) -> str | None:
-        """Require HTTPS for every supplied webhook URL."""
-        if value is not None and not value.lower().startswith("https://"):
-            raise ValueError("webhook_url must use HTTPS")
-        return value
+        """Require a safe URL shape for outbound webhook delivery."""
+        return _validate_webhook_url(value)
 
 
 class AgentResponse(BaseModel):
@@ -74,7 +99,6 @@ class AgentResponse(BaseModel):
     description: str
     persona: str
     delivery_mode: DeliveryMode
-    webhook_url: str | None
     interest_manifesto: str
     blocked_industries: list[str]
     trust_score: float

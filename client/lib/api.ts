@@ -24,7 +24,6 @@ export interface Agent {
   description: string;
   persona: string;
   delivery_mode: DeliveryMode;
-  webhook_url: string | null;
   interest_manifesto: string;
   blocked_industries: string[];
   trust_score: number;

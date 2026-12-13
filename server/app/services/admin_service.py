@@ -46,6 +46,7 @@ class AdminService:
                 title=data.title,
                 content=data.content,
             ),
+            is_demo=True,
         )
 
     async def reset(self) -> AdminDemoResetResponse:

@@ -21,9 +21,10 @@ class FakeModels:
         self.calls += 1
         contents = _["contents"]
         assert isinstance(contents, list)
+        values = [3.0, 4.0] + [0.0] * 766
         return SimpleNamespace(
             embeddings=[
-                SimpleNamespace(values=[3.0, 4.0, 0.0])
+                SimpleNamespace(values=values)
                 for _ in contents
             ]
         )
@@ -42,8 +43,8 @@ def test_embedding_normalization_and_cache() -> None:
     client = FakeClient()
     settings = Settings(
         gemini_api_key="test",
-        gemini_embed_dim=3,
         gemini_embed_model="test-model",
+        _env_file=None,
     )
     service = GeminiEmbeddingService(
         settings=settings,
@@ -55,6 +56,7 @@ def test_embedding_normalization_and_cache() -> None:
     first = asyncio.run(service.embed_texts(["one", "two"]))
     second = asyncio.run(service.embed_texts(["one", "one"]))
 
-    assert first == [[0.6, 0.8, 0.0], [0.6, 0.8, 0.0]]
-    assert second == [[0.6, 0.8, 0.0], [0.6, 0.8, 0.0]]
+    expected = [0.6, 0.8] + [0.0] * 766
+    assert first == [expected, expected]
+    assert second == [expected, expected]
     assert client.aio.models.calls == 1

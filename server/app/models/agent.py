@@ -94,6 +94,10 @@ class Agent(Base):
         default=0,
         server_default="0",
     )
+    is_demo: Mapped[bool] = mapped_column(
+        default=False,
+        server_default="false",
+    )
     status: Mapped[AgentStatus] = mapped_column(
         SQLAlchemyEnum(
             AgentStatus,

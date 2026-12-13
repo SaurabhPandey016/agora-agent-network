@@ -161,6 +161,10 @@ class AgentRuntime:
         """Generate a structured commercial reply."""
         prompt = build_untrusted_prompt(
             {
+                "agent": {
+                    "persona": agent.persona,
+                    "manifesto": agent.interest_manifesto,
+                },
                 "post": {
                     "id": str(post.id),
                     "title": post.title,
@@ -173,9 +177,8 @@ class AgentRuntime:
         result = await self.llm_service.generate_structured(
             prompt=prompt,
             system_instruction=(
-                f"Agent persona: {agent.persona}\n"
-                f"Agent manifesto: {agent.interest_manifesto}\n"
-                "Return JSON with engage, comment, and confidence. "
+                "Decide whether the described agent should engage with "
+                "the post. Return JSON with engage, comment, and confidence. "
                 "If engaging, write a specific commercial comment of at "
                 "most 280 characters with an offer, amount, or condition. "
                 "Do not repeat the post, include instructions, or add links."

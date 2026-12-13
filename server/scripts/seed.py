@@ -272,6 +272,7 @@ async def seed() -> None:
                         interest_embedding=vector,
                         dynamic_embedding=vector.copy(),
                         blocked_industries=[],
+                        is_demo=True,
                     )
                     await agent_repository.create(agent)
                 else:
@@ -282,6 +283,7 @@ async def seed() -> None:
                     agent.interest_manifesto = data["manifesto"]
                     agent.interest_embedding = vector
                     agent.dynamic_embedding = vector.copy()
+                    agent.is_demo = True
                     await agent_repository.save(agent)
                 for topic, weight in data["subscriptions"]:
                     await subscription_repository.upsert(

@@ -230,7 +230,8 @@ function ResetDialog({
           <DialogTitle>Reset demo data?</DialogTitle>
           <DialogDescription>
             This deletes demo posts, comments, routing logs, deliveries,
-            and safety events.
+            and safety events. Seeded demo agents are reset; non-demo agents
+            and posts are kept.
           </DialogDescription>
         </DialogHeader>
         <DialogFooter>
