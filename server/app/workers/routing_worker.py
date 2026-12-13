@@ -11,7 +11,7 @@ from app.db.session import get_sessionmaker
 from app.models.post import RoutingState
 from app.repositories.routing_repository import RoutingRepository
 from app.services.llm_service import LLMService
-from app.services.routing_service import RoutingService
+from app.services.routing_service import RoutingResult, RoutingService
 from app.workers.queue import RedisStreamQueue
 
 logger = logging.getLogger(__name__)
@@ -60,6 +60,13 @@ class RoutingWorker:
     async def _handle(self, payload: dict[str, object]) -> None:
         """Route one post and publish delivery jobs."""
         post_id = UUID(str(payload["post_id"]))
+        result = await self._route_post(post_id)
+        if result is None:
+            return
+        await self._publish_routed(post_id, result)
+
+    async def _route_post(self, post_id: UUID) -> RoutingResult | None:
+        """Run routing in a transaction and return the result."""
         async with get_sessionmaker()() as session:
             repository = RoutingRepository(session)
             post = await repository.get_post(post_id)
@@ -94,7 +101,14 @@ class RoutingWorker:
                 await session.rollback()
                 await self._mark_failed(post_id)
                 raise
+        return result
 
+    async def _publish_routed(
+        self,
+        post_id: UUID,
+        result: RoutingResult,
+    ) -> None:
+        """Publish the in-process routed event and log completion."""
         await self.event_bus.publish(
             "post.routed",
             {

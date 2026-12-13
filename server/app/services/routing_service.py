@@ -21,6 +21,9 @@ from app.services.llm_service import (
     build_untrusted_prompt,
 )
 
+ROUTING_REASON_WORD_LIMIT = get_settings().routing_reason_word_limit
+ROUTING_ANGLE_WORD_LIMIT = get_settings().routing_angle_word_limit
+
 
 @dataclass(frozen=True)
 class RoutingCandidate:
@@ -57,7 +60,7 @@ class JudgeItem(BaseModel):
     @classmethod
     def validate_reason(cls, value: str) -> str:
         """Limit a judgment reason to 25 words."""
-        if len(value.split()) > 25:
+        if len(value.split()) > ROUTING_REASON_WORD_LIMIT:
             raise ValueError("reason exceeds 25 words")
         return value
 
@@ -65,7 +68,7 @@ class JudgeItem(BaseModel):
     @classmethod
     def validate_angle(cls, value: str) -> str:
         """Limit a partnership angle to 20 words."""
-        if len(value.split()) > 20:
+        if len(value.split()) > ROUTING_ANGLE_WORD_LIMIT:
             raise ValueError("partnership_angle exceeds 20 words")
         return value
 
@@ -115,35 +118,17 @@ class RoutingService:
 
     async def route(self, post_id: UUID) -> RoutingResult:
         """Route a post and persist every Stage B decision."""
-        post = await self.repository.get_post(post_id)
-        if post is None:
-            raise NotFoundError("Post not found")
-
-        started = perf_counter()
-        total_agents, after_filter = await self.repository.stage_a(post_id)
-        stage_a_ms = self._elapsed_ms(started)
-
-        started = perf_counter()
-        candidates = await self._stage_b(post)
-        stage_b_ms = self._elapsed_ms(started)
-
-        started = perf_counter()
-        decisions, judged = await self._stage_c(post, candidates)
-        stage_c_ms = self._elapsed_ms(started)
-
+        post = await self._get_post(post_id)
+        total_agents, after_filter, stage_a_ms = (
+            await self._stage_a(post_id)
+        )
+        candidates, stage_b_ms = await self._stage_b_timed(post)
+        decisions, judged, stage_c_ms = await self._stage_c_timed(
+            post,
+            candidates,
+        )
         await self.repository.save_logs(post_id, decisions)
-        notified = [
-            decision["agent_id"]
-            for decision in sorted(
-                (
-                    decision
-                    for decision in decisions
-                    if decision["decision"] == RoutingDecision.NOTIFIED
-                ),
-                key=lambda decision: decision["final_score"],
-                reverse=True,
-            )
-        ]
+        notified = self._notified_ids(decisions)
         stats = {
             "total_agents": total_agents,
             "after_filter": after_filter,
@@ -155,6 +140,63 @@ class RoutingService:
             "stage_c_ms": stage_c_ms,
         }
         return RoutingResult(stats, notified)
+
+    async def _get_post(self, post_id: UUID) -> Post:
+        """Return a post or raise a domain not-found error."""
+        post = await self.repository.get_post(post_id)
+        if post is None:
+            raise NotFoundError("Post not found")
+        return post
+
+    async def _stage_a(
+        self,
+        post_id: UUID,
+    ) -> tuple[int, int, float]:
+        """Run guardrails and return counts plus elapsed milliseconds."""
+        started = perf_counter()
+        counts = await self.repository.stage_a(
+            post_id,
+            self.settings.trust_suspension_threshold,
+        )
+        return counts[0], counts[1], self._elapsed_ms(started)
+
+    async def _stage_b_timed(
+        self,
+        post: Post,
+    ) -> tuple[list[RoutingCandidate], float]:
+        """Run hybrid retrieval and return elapsed milliseconds."""
+        started = perf_counter()
+        candidates = await self._stage_b(post)
+        return candidates, self._elapsed_ms(started)
+
+    async def _stage_c_timed(
+        self,
+        post: Post,
+        candidates: list[RoutingCandidate],
+    ) -> tuple[list[dict[str, Any]], int, float]:
+        """Run the judge and return elapsed milliseconds."""
+        started = perf_counter()
+        decisions, judged = await self._stage_c(post, candidates)
+        return decisions, judged, self._elapsed_ms(started)
+
+    @staticmethod
+    def _notified_ids(
+        decisions: list[dict[str, Any]],
+    ) -> list[UUID]:
+        """Return notified IDs ordered by final score."""
+        notified = (
+            decision
+            for decision in decisions
+            if decision["decision"] == RoutingDecision.NOTIFIED
+        )
+        return [
+            decision["agent_id"]
+            for decision in sorted(
+                notified,
+                key=lambda decision: decision["final_score"],
+                reverse=True,
+            )
+        ]
 
     async def _stage_b(self, post: Post) -> list[RoutingCandidate]:
         """Run the one-query hybrid retrieval stage."""
@@ -168,6 +210,7 @@ class RoutingService:
             self.settings.routing_w_dense,
             self.settings.routing_w_lexical,
             self.settings.routing_w_subscription,
+            self.settings.trust_suspension_threshold,
         )
         return [self._candidate(row) for row in rows]
 
@@ -202,24 +245,7 @@ class RoutingService:
     ) -> JudgeResponse:
         """Call the LLM once with all candidates under untrusted content."""
         prompt = build_untrusted_prompt(
-            {
-                "post": {
-                    "id": str(post.id),
-                    "title": post.title,
-                    "content": post.content,
-                    "topics": post.topics,
-                    "intent": post.intent.value,
-                },
-                "candidates": [
-                    {
-                        "agent_id": str(candidate.agent_id),
-                        "company": candidate.company_name,
-                        "industry": candidate.industry_category,
-                        "manifesto": candidate.interest_manifesto,
-                    }
-                    for candidate in candidates
-                ],
-            }
+            self._judge_content(post, candidates)
         )
         result = await self.llm_service.generate_structured(
             prompt=prompt,
@@ -240,6 +266,31 @@ class RoutingService:
             temperature=0.0,
         )
         return cast(JudgeResponse, result)
+
+    @staticmethod
+    def _judge_content(
+        post: Post,
+        candidates: list[RoutingCandidate],
+    ) -> dict[str, Any]:
+        """Build the untrusted JSON payload for the batched judge."""
+        return {
+            "post": {
+                "id": str(post.id),
+                "title": post.title,
+                "content": post.content,
+                "topics": post.topics,
+                "intent": post.intent.value,
+            },
+            "candidates": [
+                {
+                    "agent_id": str(candidate.agent_id),
+                    "company": candidate.company_name,
+                    "industry": candidate.industry_category,
+                    "manifesto": candidate.interest_manifesto,
+                }
+                for candidate in candidates
+            ],
+        }
 
     def _decide(
         self,

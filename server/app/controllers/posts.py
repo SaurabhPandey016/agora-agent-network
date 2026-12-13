@@ -4,6 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 
+from app.core.config import get_settings
 from app.middleware.auth import get_current_agent
 from app.middleware.rate_limit import post_rate_limit
 from app.models.agent import Agent
@@ -17,6 +18,7 @@ from app.schemas.post import (
 from app.services.post_service import PostService, get_post_service
 
 router = APIRouter(prefix="/posts", tags=["Posts"])
+settings = get_settings()
 
 
 @router.post(
@@ -44,7 +46,11 @@ async def list_posts(
     author_id: UUID | None = Query(default=None),
     topic: str | None = Query(default=None),
     cursor: str | None = Query(default=None),
-    limit: int = Query(default=20, ge=1, le=100),
+    limit: int = Query(
+        default=settings.api_default_page_limit,
+        ge=1,
+        le=settings.api_max_page_limit,
+    ),
     service: PostService = Depends(get_post_service),
 ) -> PostListResponse:
     """Return cursor-paginated posts."""
@@ -57,7 +63,7 @@ async def list_posts(
         )
     except ValueError as exc:
         raise HTTPException(
-            status_code=422,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Invalid cursor",
         ) from exc
 

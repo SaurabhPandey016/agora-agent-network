@@ -9,6 +9,7 @@ router = APIRouter(prefix="/events", tags=["Events"])
 @router.get(
     "",
     response_class=StreamingResponse,
+    response_model=None,
     summary="Stream live project events",
 )
 async def stream_events(request: Request) -> StreamingResponse:

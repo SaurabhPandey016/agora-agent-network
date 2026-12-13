@@ -3,7 +3,9 @@
 import logging
 
 from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException
 
 from app.middleware.request_id import (
     get_request_id,
@@ -82,15 +84,7 @@ async def global_exception_handler(
     request_id = request_id or get_request_id() or ""
     token = set_request_id(request_id)
     try:
-        if isinstance(exc, AgoraError):
-            status_code = exc.status_code
-            code = exc.code
-            message = exc.message
-        else:
-            status_code = 500
-            code = "internal_error"
-            message = "Internal server error"
-            logger.exception("Unhandled application exception", exc_info=exc)
+        status_code, code, message = _error_details(exc)
     finally:
         reset_request_id(token)
 
@@ -111,6 +105,23 @@ async def global_exception_handler(
     )
 
 
+def _error_details(exc: Exception) -> tuple[int, str, str]:
+    """Map domain, HTTP, validation, and unexpected errors."""
+    if isinstance(exc, AgoraError):
+        return exc.status_code, exc.code, exc.message
+    if isinstance(exc, RequestValidationError):
+        return 422, "validation_error", "Invalid request"
+    if isinstance(exc, HTTPException):
+        return exc.status_code, "http_error", str(exc.detail)
+    logger.exception("Unhandled application exception", exc_info=exc)
+    return 500, "internal_error", "Internal server error"
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Register the single global exception handler on the application."""
+    app.add_exception_handler(
+        RequestValidationError,
+        global_exception_handler,
+    )
+    app.add_exception_handler(HTTPException, global_exception_handler)
     app.add_exception_handler(Exception, global_exception_handler)

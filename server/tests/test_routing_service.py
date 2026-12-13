@@ -47,7 +47,11 @@ class FakeRepository:
             embedding="[0,0]",
         )
 
-    async def stage_a(self, post_id: UUID) -> tuple[int, int]:
+    async def stage_a(
+        self,
+        post_id: UUID,
+        trust_threshold: float,
+    ) -> tuple[int, int]:
         """Return deterministic guardrail counts."""
         return 10, 6
 

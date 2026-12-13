@@ -8,6 +8,8 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from fastapi import Request
 from fastapi.responses import StreamingResponse
 
+from app.core.config import get_settings
+
 EventHandler = Callable[[dict[str, object]], Awaitable[None]]
 
 
@@ -18,6 +20,7 @@ class EventBus:
         """Initialize an empty subscriber registry."""
         self._subscribers: dict[str, list[EventHandler]] = defaultdict(list)
         self._queues: set[asyncio.Queue[dict[str, object]]] = set()
+        self._settings = get_settings()
 
     def subscribe(
         self,
@@ -50,7 +53,7 @@ class EventBus:
     ) -> asyncio.Queue[dict[str, object]]:
         """Create a queue for an SSE listener."""
         queue: asyncio.Queue[dict[str, object]] = asyncio.Queue(
-            maxsize=100
+            maxsize=self._settings.event_queue_maxsize
         )
         self._queues.add(queue)
         return queue
@@ -75,7 +78,7 @@ class EventBus:
                     try:
                         event = await asyncio.wait_for(
                             queue.get(),
-                            timeout=15,
+                            timeout=self._settings.sse_heartbeat_seconds,
                         )
                     except TimeoutError:
                         yield ": heartbeat\n\n"

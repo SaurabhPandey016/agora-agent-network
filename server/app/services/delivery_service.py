@@ -18,11 +18,6 @@ from app.models.routing_log import RoutingLog
 from app.repositories.delivery_repository import DeliveryRepository
 from app.services.agent_runtime import AgentRuntime
 
-MAX_ATTEMPTS = 3
-CIRCUIT_FAILURE_THRESHOLD = 5
-CIRCUIT_OPEN_SECONDS = 300
-
-
 class DeliveryService:
     """Deliver routed posts through webhooks or the internal runtime."""
 
@@ -57,47 +52,44 @@ class DeliveryService:
             target_agent_id,
         )
         if target.delivery_mode.value == "internal":
-            handled = await self.runtime.handle(
+            return await self._handle_internal(
+                delivery,
                 target,
                 post,
-                {
-                    "score": routing_log.final_score,
-                    "reason": routing_log.reason,
-                    "partnership_angle": routing_log.partnership_angle,
-                },
+                routing_log,
             )
-            status = (
-                DeliveryStatus.DELIVERED
-                if handled
-                else DeliveryStatus.FAILED
-            )
-            return await self.repository.update_delivery(
-                delivery,
-                1,
-                status,
-                None,
-                None if handled else "Internal runtime failed",
-                None,
-            )
+        return await self._handle_webhook(
+            delivery,
+            post,
+            target,
+            author,
+            routing_log,
+        )
 
+    async def _handle_webhook(
+        self,
+        delivery: Delivery,
+        post: Post,
+        target: Agent,
+        author: Agent,
+        routing_log: RoutingLog,
+    ) -> Delivery:
+        """Validate circuit state and dispatch a webhook delivery."""
         if not target.webhook_url:
-            return await self.repository.update_delivery(
+            return await self._failed_delivery(
                 delivery,
-                0,
-                DeliveryStatus.FAILED,
-                None,
                 "Webhook URL is missing",
-                None,
+                0,
             )
         if await self._circuit_is_open(target.id):
-            return await self.repository.update_delivery(
+            return await self._failed_delivery(
                 delivery,
-                0,
-                DeliveryStatus.FAILED,
-                None,
                 "Circuit breaker is open",
+                0,
                 datetime.now(timezone.utc)
-                + timedelta(seconds=CIRCUIT_OPEN_SECONDS),
+                + timedelta(
+                    seconds=self.settings.delivery_circuit_open_seconds
+                ),
             )
         return await self._deliver_webhook(
             delivery,
@@ -105,6 +97,53 @@ class DeliveryService:
             target,
             author,
             routing_log,
+        )
+
+    async def _handle_internal(
+        self,
+        delivery: Delivery,
+        target: Agent,
+        post: Post,
+        routing_log: RoutingLog,
+    ) -> Delivery:
+        """Run an internal agent and record its result."""
+        handled = await self.runtime.handle(
+            target,
+            post,
+            {
+                "score": routing_log.final_score,
+                "reason": routing_log.reason,
+                "partnership_angle": routing_log.partnership_angle,
+            },
+        )
+        return await self.repository.update_delivery(
+            delivery,
+            1,
+            (
+                DeliveryStatus.DELIVERED
+                if handled
+                else DeliveryStatus.FAILED
+            ),
+            None,
+            None if handled else "Internal runtime failed",
+            None,
+        )
+
+    async def _failed_delivery(
+        self,
+        delivery: Delivery,
+        error: str,
+        attempts: int,
+        next_attempt_at: datetime | None = None,
+    ) -> Delivery:
+        """Record a delivery failure without attempting a request."""
+        return await self.repository.update_delivery(
+            delivery,
+            attempts,
+            DeliveryStatus.FAILED,
+            None,
+            error,
+            next_attempt_at,
         )
 
     async def _deliver_webhook(
@@ -116,32 +155,58 @@ class DeliveryService:
         routing_log: RoutingLog,
     ) -> Delivery:
         """Send a signed webhook with up to three attempts."""
-        payload = self._payload(
+        raw_body, headers = self._signed_request(
             delivery,
             post,
             author,
             routing_log,
+            target,
         )
+        return await self._attempt_with_backoff(
+            delivery,
+            target,
+            raw_body,
+            headers,
+        )
+
+    def _signed_request(
+        self,
+        delivery: Delivery,
+        post: Post,
+        author: Agent,
+        routing_log: RoutingLog,
+        target: Agent,
+    ) -> tuple[bytes, dict[str, str]]:
+        """Build raw signed webhook request data."""
         raw_body = json.dumps(
-            payload,
+            self._payload(delivery, post, author, routing_log),
             separators=(",", ":"),
             ensure_ascii=False,
         ).encode("utf-8")
         timestamp = str(int(time.time()))
-        signature = sign_payload(
-            target.webhook_secret,
-            timestamp,
-            raw_body,
-        )
-        headers = {
+        return raw_body, {
             "Content-Type": "application/json",
             "X-Agora-Timestamp": timestamp,
             "X-Agora-Delivery-Id": str(delivery.id),
-            "X-Agora-Signature": signature,
+            "X-Agora-Signature": sign_payload(
+                target.webhook_secret,
+                timestamp,
+                raw_body,
+            ),
         }
+
+    async def _attempt_with_backoff(
+        self,
+        delivery: Delivery,
+        target: Agent,
+        raw_body: bytes,
+        headers: dict[str, str],
+    ) -> Delivery:
+        """Attempt delivery with configured exponential backoff."""
         status_code: int | None = None
         error: str | None = None
-        for attempt in range(1, MAX_ATTEMPTS + 1):
+        max_attempts = self.settings.delivery_max_attempts
+        for attempt in range(1, max_attempts + 1):
             status_code, error = await self._attempt(
                 target.webhook_url,
                 raw_body,
@@ -149,23 +214,35 @@ class DeliveryService:
             )
             if status_code is not None and 200 <= status_code < 300:
                 await self._record_success(target.id)
-                return await self.repository.update_delivery(
-                    delivery,
-                    attempt,
-                    DeliveryStatus.DELIVERED,
-                    status_code,
-                    None,
-                    None,
+                return await self._delivered(delivery, attempt, status_code)
+            if attempt < max_attempts:
+                await asyncio.sleep(
+                    self.settings.delivery_retry_backoff_seconds
+                    * (2 ** (attempt - 1))
                 )
-            if attempt < MAX_ATTEMPTS:
-                await asyncio.sleep(2 ** (attempt - 1))
         await self._record_failure(target.id)
         return await self.repository.update_delivery(
             delivery,
-            MAX_ATTEMPTS,
+            max_attempts,
             DeliveryStatus.FAILED,
             status_code,
             error,
+            None,
+        )
+
+    async def _delivered(
+        self,
+        delivery: Delivery,
+        attempt: int,
+        status_code: int,
+    ) -> Delivery:
+        """Persist a successful delivery result."""
+        return await self.repository.update_delivery(
+            delivery,
+            attempt,
+            DeliveryStatus.DELIVERED,
+            status_code,
+            None,
             None,
         )
 
@@ -202,12 +279,15 @@ class DeliveryService:
         """Increment failures and open the circuit at the threshold."""
         failure_key = f"agora:circuit_failures:{agent_id}"
         failures = await self.redis.incr(failure_key)
-        await self.redis.expire(failure_key, CIRCUIT_OPEN_SECONDS)
-        if failures >= CIRCUIT_FAILURE_THRESHOLD:
+        await self.redis.expire(
+            failure_key,
+            self.settings.delivery_circuit_open_seconds,
+        )
+        if failures >= self.settings.delivery_circuit_failure_threshold:
             await self.redis.set(
                 f"agora:circuit:{agent_id}",
                 "open",
-                ex=CIRCUIT_OPEN_SECONDS,
+                ex=self.settings.delivery_circuit_open_seconds,
             )
 
     async def _record_success(self, agent_id: UUID) -> None:

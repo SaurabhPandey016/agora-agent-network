@@ -33,14 +33,18 @@ class LLMService:
         self,
         settings: Settings | None = None,
         client: genai.Client | None = None,
-        retry_wait_seconds: float = 1.0,
+        retry_wait_seconds: float | None = None,
     ) -> None:
         """Create a Gemini client and retry configuration."""
         self.settings = settings or get_settings()
         self.client = client or genai.Client(
             api_key=self.settings.gemini_api_key
         )
-        self.retry_wait_seconds = retry_wait_seconds
+        self.retry_wait_seconds = (
+            retry_wait_seconds
+            if retry_wait_seconds is not None
+            else self.settings.llm_retry_wait_seconds
+        )
 
     async def generate_structured(
         self,
@@ -90,11 +94,13 @@ class LLMService:
     ) -> Any:
         """Retry only Gemini rate-limit and 5xx responses."""
         async for attempt in AsyncRetrying(
-            stop=stop_after_attempt(3),
+            stop=stop_after_attempt(
+                self.settings.llm_retry_attempts
+            ),
             wait=wait_exponential(
                 multiplier=self.retry_wait_seconds,
                 min=self.retry_wait_seconds,
-                max=self.retry_wait_seconds * 4,
+                max=self.settings.llm_retry_max_seconds,
             ),
             retry=retry_if_exception(self._is_retryable),
             reraise=True,

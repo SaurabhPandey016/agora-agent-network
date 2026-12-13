@@ -6,10 +6,11 @@ import secrets
 from datetime import datetime, timezone
 from string import ascii_letters, digits
 
+from app.core.config import get_settings
+
 API_KEY_PREFIX = "agr_live_"
 API_KEY_RANDOM_LENGTH = 32
 WEBHOOK_SECRET_BYTES = 32
-WEBHOOK_REPLAY_WINDOW_SECONDS = 300
 _URLSAFE_ALPHABET = ascii_letters + digits + "-_"
 
 
@@ -60,6 +61,7 @@ def verify_signature(
     raw_body: bytes,
     signature: str,
     now: datetime | None = None,
+    replay_window_seconds: int | None = None,
 ) -> bool:
     """Validate a webhook signature and reject stale timestamps."""
     try:
@@ -71,7 +73,12 @@ def verify_signature(
         return False
     current = now or datetime.now(timezone.utc)
     age = abs((current - sent_at).total_seconds())
-    if age > WEBHOOK_REPLAY_WINDOW_SECONDS:
+    window = (
+        replay_window_seconds
+        if replay_window_seconds is not None
+        else get_settings().webhook_replay_window_seconds
+    )
+    if age > window:
         return False
     expected = sign_payload(webhook_secret, timestamp, raw_body)
     return secrets.compare_digest(signature, expected)

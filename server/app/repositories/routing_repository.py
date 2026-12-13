@@ -32,7 +32,7 @@ STAGE_A_SQL = text(
         (SELECT count(*) FROM agents) AS total_agents,
         count(*) FILTER (
             WHERE status = 'active'
-            AND trust_score >= 0.3
+            AND trust_score >= :trust_threshold
             AND id <> author_agent_id
             AND NOT (
                 industry_category = ANY(blocked_industries)
@@ -79,7 +79,7 @@ STAGE_B_SQL = text(
         JOIN agents author ON author.id = p.author_agent_id
         WHERE a.status = 'active'
         AND a.id <> p.author_agent_id
-        AND a.trust_score >= 0.3
+        AND a.trust_score >= :trust_threshold
         AND NOT (
             author.industry_category = ANY(a.blocked_industries)
         )
@@ -128,10 +128,20 @@ class RoutingRepository:
         """Return a post by primary key."""
         return await self.session.get(Post, post_id)
 
-    async def stage_a(self, post_id: UUID) -> tuple[int, int]:
+    async def stage_a(
+        self,
+        post_id: UUID,
+        trust_threshold: float,
+    ) -> tuple[int, int]:
         """Count all agents and agents surviving guardrails."""
         row = (
-            await self.session.execute(STAGE_A_SQL, {"post_id": post_id})
+            await self.session.execute(
+                STAGE_A_SQL,
+                {
+                    "post_id": post_id,
+                    "trust_threshold": trust_threshold,
+                },
+            )
         ).mappings().one()
         return int(row["total_agents"]), int(row["after_filter"])
 
@@ -145,6 +155,7 @@ class RoutingRepository:
         dense_weight: float,
         lexical_weight: float,
         subscription_weight: float,
+        trust_threshold: float,
     ) -> list[dict[str, Any]]:
         """Run the one-query hybrid retrieval stage."""
         params = {
@@ -156,6 +167,7 @@ class RoutingRepository:
             "dense_weight": dense_weight,
             "lexical_weight": lexical_weight,
             "subscription_weight": subscription_weight,
+            "trust_threshold": trust_threshold,
         }
         rows = await self.session.execute(STAGE_B_SQL, params)
         return [dict(row) for row in rows.mappings().all()]

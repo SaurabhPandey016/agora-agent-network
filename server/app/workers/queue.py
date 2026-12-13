@@ -10,6 +10,8 @@ from fastapi import Request
 from redis.asyncio import Redis
 from redis.exceptions import ResponseError, TimeoutError
 
+from app.core.config import get_settings
+
 PayloadHandler = Callable[[dict[str, object]], Awaitable[None]]
 logger = logging.getLogger(__name__)
 
@@ -20,13 +22,19 @@ class RedisStreamQueue:
     def __init__(
         self,
         redis_client: Redis,
-        block_ms: int = 10000,
-        max_attempts: int = 3,
+        block_ms: int | None = None,
+        max_attempts: int | None = None,
     ) -> None:
         """Store Redis client and retry behavior."""
         self.redis = redis_client
-        self.block_ms = block_ms
-        self.max_attempts = max_attempts
+        settings = get_settings()
+        self.block_ms = block_ms or settings.queue_block_ms
+        self.max_attempts = (
+            max_attempts or settings.queue_max_attempts
+        )
+        self.error_retry_seconds = (
+            settings.worker_error_retry_seconds
+        )
         self._stop_event = asyncio.Event()
 
     async def publish(
@@ -59,9 +67,9 @@ class RedisStreamQueue:
         handler: PayloadHandler,
     ) -> None:
         """Consume messages, retry failures, and dead-letter exhausted ones."""
-        await self.ensure_group(stream, group)
         while not self._stop_event.is_set():
             try:
+                await self.ensure_group(stream, group)
                 entries = await self.redis.xreadgroup(
                     group,
                     consumer,
@@ -70,6 +78,13 @@ class RedisStreamQueue:
                     block=self.block_ms,
                 )
             except TimeoutError:
+                continue
+            except Exception:
+                logger.exception(
+                    "Redis stream read failed",
+                    extra={"stream": stream, "group": group},
+                )
+                await asyncio.sleep(self.error_retry_seconds)
                 continue
             for _, messages in entries:
                 for message_id, raw in messages:

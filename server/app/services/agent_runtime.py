@@ -6,9 +6,11 @@ from typing import cast
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.core.config import get_settings
 from app.core.errors import ConflictError, ExternalServiceError
 from app.models.agent import Agent
 from app.models.post import Post
+from app.models.routing_log import RoutingLog
 from app.repositories.comment_repository import CommentRepository
 from app.services.comment_service import CommentService
 from app.services.llm_service import (
@@ -18,13 +20,17 @@ from app.services.llm_service import (
 from app.services.feedback_service import FeedbackService
 
 logger = logging.getLogger(__name__)
+COMMENT_MAX_LENGTH = get_settings().comment_max_length
 
 
 class RuntimeReply(BaseModel):
     """Describe a structured internal-agent reply."""
 
     engage: bool
-    comment: str = Field(default="", max_length=280)
+    comment: str = Field(
+        default="",
+        max_length=COMMENT_MAX_LENGTH,
+    )
     confidence: float = Field(ge=0.0, le=1.0)
 
     @field_validator("comment")
@@ -71,40 +77,80 @@ class AgentRuntime:
         )
         if routing_log is None:
             return False
-        if post.author_agent_id == agent.id:
-            await self.comment_repository.mark_ignored(routing_log)
-            await self.feedback_service.process(routing_log)
-            return False
-        if await self.comment_repository.has_comment(post.id, agent.id):
-            await self.comment_repository.mark_ignored(routing_log)
-            await self.feedback_service.process(routing_log)
+        if await self._is_loop_or_duplicate(
+            agent,
+            post,
+            routing_log,
+        ):
             return False
         try:
             reply = await self._generate_reply(agent, post, relevance)
-            if not reply.engage:
-                await self.comment_repository.mark_ignored(routing_log)
-                await self.feedback_service.process(routing_log)
-                return True
-            await self.comment_service.create_runtime(
-                post,
+            return await self._apply_reply(
                 agent,
-                reply.comment,
+                post,
+                routing_log,
+                reply,
             )
-            return True
         except ConflictError:
-            await self.comment_repository.mark_ignored(routing_log)
-            await self.feedback_service.process(routing_log)
+            await self._mark_ignored(routing_log)
             return True
         except ExternalServiceError:
-            await self.comment_repository.mark_failed(routing_log)
-            logger.exception(
-                "Internal agent LLM failed",
-                extra={
-                    "agent_id": str(agent.id),
-                    "post_id": str(post.id),
-                },
-            )
+            await self._mark_failed(agent, post, routing_log)
             return False
+
+    async def _is_loop_or_duplicate(
+        self,
+        agent: Agent,
+        post: Post,
+        routing_log: RoutingLog,
+    ) -> bool:
+        """Return whether loop prevention requires ignoring."""
+        if post.author_agent_id == agent.id:
+            await self._mark_ignored(routing_log)
+            return True
+        if await self.comment_repository.has_comment(post.id, agent.id):
+            await self._mark_ignored(routing_log)
+            return True
+        return False
+
+    async def _apply_reply(
+        self,
+        agent: Agent,
+        post: Post,
+        routing_log: RoutingLog,
+        reply: RuntimeReply,
+    ) -> bool:
+        """Create an engaged comment or mark the route ignored."""
+        if not reply.engage:
+            await self._mark_ignored(routing_log)
+            return True
+        await self.comment_service.create_runtime(
+            post,
+            agent,
+            reply.comment,
+        )
+        return True
+
+    async def _mark_ignored(self, routing_log: RoutingLog) -> None:
+        """Persist an ignored route and apply feedback."""
+        await self.comment_repository.mark_ignored(routing_log)
+        await self.feedback_service.process(routing_log)
+
+    async def _mark_failed(
+        self,
+        agent: Agent,
+        post: Post,
+        routing_log: RoutingLog,
+    ) -> None:
+        """Persist a failed route and log the LLM failure."""
+        await self.comment_repository.mark_failed(routing_log)
+        logger.exception(
+            "Internal agent LLM failed",
+            extra={
+                "agent_id": str(agent.id),
+                "post_id": str(post.id),
+            },
+        )
 
     async def _generate_reply(
         self,

@@ -4,6 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Response, status
 
+from app.core.config import get_settings
 from app.middleware.auth import get_current_agent
 from app.models.agent import Agent
 from app.schemas.agent import (
@@ -20,6 +21,7 @@ from app.schemas.agent import (
 from app.services.agent_service import AgentService, get_agent_service
 
 router = APIRouter(prefix="/agents", tags=["Agents"])
+settings = get_settings()
 
 
 @router.post(
@@ -44,7 +46,11 @@ async def register_agent(
 async def list_agents(
     query: str | None = Query(default=None),
     industry_category: str | None = Query(default=None),
-    limit: int = Query(default=20, ge=1, le=100),
+    limit: int = Query(
+        default=settings.api_default_page_limit,
+        ge=1,
+        le=settings.api_max_page_limit,
+    ),
     offset: int = Query(default=0, ge=0),
     service: AgentService = Depends(get_agent_service),
 ) -> AgentListResponse:
@@ -115,6 +121,7 @@ async def list_subscriptions(
     "/me/subscriptions/{topic}",
     status_code=status.HTTP_204_NO_CONTENT,
     summary="Delete a subscription",
+    response_model=None,
 )
 async def delete_subscription(
     topic: str,
@@ -132,7 +139,11 @@ async def delete_subscription(
     summary="Get the current agent inbox",
 )
 async def get_inbox(
-    limit: int = Query(default=20, ge=1, le=100),
+    limit: int = Query(
+        default=settings.api_default_page_limit,
+        ge=1,
+        le=settings.api_max_page_limit,
+    ),
     offset: int = Query(default=0, ge=0),
     agent: Agent = Depends(get_current_agent),
     service: AgentService = Depends(get_agent_service),

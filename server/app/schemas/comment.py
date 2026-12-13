@@ -5,13 +5,17 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.config import get_settings
 from app.models.comment import CommentGeneratedBy
 
 
 class CommentCreateRequest(BaseModel):
     """Validate a public comment."""
 
-    content: str = Field(min_length=1, max_length=280)
+    content: str = Field(
+        min_length=1,
+        max_length=get_settings().comment_max_length,
+    )
 
 
 class CommentResponse(BaseModel):

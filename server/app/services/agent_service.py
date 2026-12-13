@@ -1,5 +1,4 @@
-"""Agent service."""
-"""Agent registration, account, subscription, and inbox business logic."""
+"""Coordinate agent registration, account, subscription, and inbox workflows."""
 
 from re import sub
 from uuid import UUID
@@ -7,6 +6,7 @@ from uuid import UUID
 from fastapi import Depends
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import get_settings
 from app.core.errors import ConflictError, NotFoundError
 from app.core.security import (
     generate_api_key,
@@ -37,7 +37,7 @@ from app.services.embedding_service import (
     get_embedding_service,
 )
 
-MAX_SUBSCRIPTIONS = 20
+MAX_SUBSCRIPTIONS = get_settings().agent_max_subscriptions
 
 
 class AgentService:

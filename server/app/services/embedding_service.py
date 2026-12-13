@@ -11,10 +11,6 @@ from google.genai import types
 from app.core.config import Settings, get_settings
 from app.core.errors import ExternalServiceError
 
-EMBED_CACHE_SIZE = 256
-EMBED_BATCH_SIZE = 100
-
-
 class EmbeddingService(Protocol):
     """Define asynchronous embedding generation for agent text."""
 
@@ -44,8 +40,9 @@ class GeminiEmbeddingService:
             return []
 
         uncached = self._uncached_texts(texts)
-        for start in range(0, len(uncached), EMBED_BATCH_SIZE):
-            batch = uncached[start:start + EMBED_BATCH_SIZE]
+        batch_size = self.settings.embedding_batch_size
+        for start in range(0, len(uncached), batch_size):
+            batch = uncached[start:start + batch_size]
             await self._embed_batch(batch)
 
         return [self._cache[text].copy() for text in texts]
@@ -108,7 +105,7 @@ class GeminiEmbeddingService:
     def _promote(self, text: str) -> None:
         """Move a cache entry to most-recent and enforce cache size."""
         self._cache.move_to_end(text)
-        while len(self._cache) > EMBED_CACHE_SIZE:
+        while len(self._cache) > self.settings.embedding_cache_size:
             self._cache.popitem(last=False)
 
     async def aclose(self) -> None:

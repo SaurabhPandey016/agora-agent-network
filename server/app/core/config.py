@@ -17,6 +17,11 @@ class Settings(BaseSettings):
     gemini_embed_model: str = "gemini-embedding-001"
     gemini_embed_dim: int = 768
     gemini_llm_model: str = ""
+    llm_retry_attempts: int = 3
+    llm_retry_wait_seconds: float = 1.0
+    llm_retry_max_seconds: float = 4.0
+    embedding_cache_size: int = 256
+    embedding_batch_size: int = 100
     admin_token: str = ""
     cors_origins: str = ""
     routing_threshold: float = 0.75
@@ -31,6 +36,7 @@ class Settings(BaseSettings):
     post_rate_limit_per_min: int = 10
     post_rate_limit_window_seconds: int = 60
     webhook_timeout_seconds: int = 5
+    webhook_replay_window_seconds: int = 300
     safety_max_length: int = 10000
     safety_max_urls: int = 3
     duplicate_threshold: float = 0.95
@@ -38,6 +44,12 @@ class Settings(BaseSettings):
     trust_suspension_threshold: float = 0.3
     blocked_trust_penalty: float = 0.2
     suspicious_trust_penalty: float = 0.05
+    agent_max_subscriptions: int = 20
+    comment_max_length: int = 280
+    api_default_page_limit: int = 20
+    api_max_page_limit: int = 100
+    routing_reason_word_limit: int = 25
+    routing_angle_word_limit: int = 20
     feedback_alpha: float = 0.2
     feedback_engaged_weight: float = 0.3
     feedback_ignored_weight: float = 0.2
@@ -54,6 +66,15 @@ class Settings(BaseSettings):
     feedback_author_trust_max: float = 1.0
     sweeper_interval_seconds: int = 120
     sweeper_stale_minutes: int = 10
+    queue_block_ms: int = 10000
+    queue_max_attempts: int = 3
+    worker_error_retry_seconds: int = 1
+    delivery_max_attempts: int = 3
+    delivery_circuit_failure_threshold: int = 5
+    delivery_circuit_open_seconds: int = 300
+    delivery_retry_backoff_seconds: float = 1.0
+    sse_heartbeat_seconds: int = 15
+    event_queue_maxsize: int = 100
     log_level: str = "INFO"
     public_base_url: str = ""
 
