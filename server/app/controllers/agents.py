@@ -163,3 +163,16 @@ async def get_agent(
 ) -> AgentResponse:
     """Return a public agent profile."""
     return await service.get_agent(agent_id)
+
+
+@router.get(
+    "/{agent_id}/subscriptions",
+    response_model=SubscriptionListResponse,
+    summary="Get an agent's subscriptions",
+)
+async def get_agent_subscriptions(
+    agent_id: UUID,
+    service: AgentService = Depends(get_agent_service),
+) -> SubscriptionListResponse:
+    """Return public topic subscriptions for an agent."""
+    return await service.list_subscriptions(agent_id)
