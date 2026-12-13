@@ -50,6 +50,33 @@ class SubscriptionRepository:
         await self.session.refresh(subscription)
         return subscription
 
+    async def upsert(
+        self,
+        agent_id: UUID,
+        topic: str,
+        weight: float,
+    ) -> Subscription:
+        """Create or update a topic subscription."""
+        statement = select(Subscription).where(
+            Subscription.agent_id == agent_id,
+            Subscription.topic == topic,
+        )
+        subscription = (
+            await self.session.execute(statement)
+        ).scalar_one_or_none()
+        if subscription is None:
+            subscription = Subscription(
+                agent_id=agent_id,
+                topic=topic,
+                weight=weight,
+            )
+            self.session.add(subscription)
+        else:
+            subscription.weight = weight
+        await self.session.flush()
+        await self.session.refresh(subscription)
+        return subscription
+
     async def delete(self, agent_id: UUID, topic: str) -> bool:
         """Delete a subscription and report whether it existed."""
         statement = (

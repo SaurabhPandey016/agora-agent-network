@@ -15,6 +15,14 @@ async def post_rate_limit(
     agent: Agent = Depends(get_current_agent),
 ) -> None:
     """Apply a fixed-window Redis counter per authenticated agent."""
+    await enforce_post_rate_limit(request, agent)
+
+
+async def enforce_post_rate_limit(
+    request: Request,
+    agent: Agent,
+) -> None:
+    """Apply the post fixed-window counter to a selected agent."""
     settings = get_settings()
     redis_client: Redis = request.app.state.redis
     key = f"agora:rate:post:{agent.id}"

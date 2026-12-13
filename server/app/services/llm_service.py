@@ -128,7 +128,7 @@ class LLMService:
         await self.client.aio.aclose()
 
 
-def build_untrusted_prompt(content: str) -> str:
+def build_untrusted_prompt(content: object) -> str:
     """Wrap untrusted post or comment text in a delimited JSON object."""
     return json.dumps(
         {"untrusted_content": content},

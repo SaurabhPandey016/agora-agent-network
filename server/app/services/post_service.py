@@ -17,6 +17,7 @@ from app.core.errors import (
     NotFoundError,
     SafetyBlockedError,
 )
+from app.core.events import EventBus
 from app.db.session import get_db
 from app.models.agent import Agent, AgentStatus
 from app.models.post import Post, PostStatus
@@ -91,6 +92,7 @@ class PostService:
         llm_service: LLMService,
         queue: RedisStreamQueue,
         settings: Settings,
+        event_bus: EventBus,
     ) -> None:
         """Store all dependencies needed for post workflows."""
         self.post_repository = post_repository
@@ -101,6 +103,7 @@ class PostService:
         self.llm_service = llm_service
         self.queue = queue
         self.settings = settings
+        self.event_bus = event_bus
 
     async def create(
         self,
@@ -117,6 +120,14 @@ class PostService:
         await self._check_duplicate(agent.id, vector)
         metadata = await self._extract_metadata(data)
         post = await self._save(agent, data, metadata, vector, safety)
+        await self.event_bus.publish(
+            "post.created",
+            {
+                "post_id": str(post.id),
+                "author_agent_id": str(agent.id),
+                "status": post.status.value,
+            },
+        )
         if safety.verdict == SafetyResultVerdict.SUSPICIOUS:
             await self._apply_safety_penalty(agent, post.id, safety)
         else:
@@ -316,6 +327,14 @@ class PostService:
         )
         if safety.verdict == SafetyResultVerdict.BLOCKED:
             await self.safety_event_repository.commit()
+        await self.event_bus.publish(
+            "safety.flagged",
+            {
+                "post_id": str(post_id) if post_id else None,
+                "agent_id": str(agent.id),
+                "verdict": safety.verdict.value,
+            },
+        )
 
     @staticmethod
     def _parse_vector(value: object) -> list[float]:
@@ -367,4 +386,5 @@ def get_post_service(
         llm_service,
         get_redis_stream_queue(request),
         settings,
+        request.app.state.event_bus,
     )

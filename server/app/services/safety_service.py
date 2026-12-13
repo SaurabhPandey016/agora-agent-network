@@ -7,6 +7,7 @@ from typing import cast
 from pydantic import BaseModel
 
 from app.core.config import Settings, get_settings
+from app.core.errors import ExternalServiceError
 from app.services.llm_service import (
     LLMService,
     build_untrusted_prompt,
@@ -61,7 +62,7 @@ class SafetyService:
 
     def __init__(
         self,
-        llm_service: LLMService,
+        llm_service: LLMService | None,
         settings: Settings | None = None,
     ) -> None:
         """Store the LLM dependency and safety thresholds."""
@@ -108,6 +109,10 @@ class SafetyService:
         text: str,
     ) -> SafetyClassification:
         """Classify clean text using the structured Gemini output."""
+        if self.llm_service is None:
+            raise ExternalServiceError(
+                "LLM safety classifier is unavailable"
+            )
         result = await self.llm_service.generate_structured(
             prompt=build_untrusted_prompt(text),
             system_instruction=(

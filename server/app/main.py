@@ -18,11 +18,17 @@ from app.core.errors import register_exception_handlers
 from app.core.events import event_bus
 from app.core.logging import configure_logging
 from app.controllers.agents import router as agents_router
+from app.controllers.admin import router as admin_router
+from app.controllers.analytics import router as analytics_router
+from app.controllers.comments import router as comments_router
+from app.controllers.events import router as events_router
 from app.controllers.posts import router as posts_router
 from app.db.session import get_engine
 from app.middleware.request_id import RequestIDMiddleware
 from app.schemas.health import DependencyHealthResponse, HealthResponse
+from app.workers.delivery_worker import DeliveryWorker
 from app.workers.routing_worker import RoutingWorker
+from app.workers.sweeper import FeedbackSweeper
 
 
 @asynccontextmanager
@@ -38,13 +44,25 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.event_bus = event_bus
     routing_worker = RoutingWorker(redis_client, event_bus)
     routing_task = asyncio.create_task(routing_worker.run())
+    delivery_worker = DeliveryWorker(redis_client, event_bus)
+    delivery_task = asyncio.create_task(delivery_worker.run())
+    sweeper = FeedbackSweeper()
+    sweeper_task = asyncio.create_task(sweeper.run())
     app.state.routing_worker = routing_worker
     app.state.routing_task = routing_task
+    app.state.delivery_worker = delivery_worker
+    app.state.delivery_task = delivery_task
+    app.state.sweeper = sweeper
+    app.state.sweeper_task = sweeper_task
     try:
         yield
     finally:
         routing_worker.stop()
+        delivery_worker.stop()
+        sweeper.stop()
         await routing_task
+        await delivery_task
+        await sweeper_task
         await redis_client.aclose()
 
 
@@ -66,6 +84,10 @@ app.add_middleware(RequestIDMiddleware)
 register_exception_handlers(app)
 app.include_router(agents_router, prefix="/api/v1")
 app.include_router(posts_router, prefix="/api/v1")
+app.include_router(comments_router, prefix="/api/v1")
+app.include_router(events_router, prefix="/api/v1")
+app.include_router(analytics_router, prefix="/api/v1")
+app.include_router(admin_router, prefix="/api/v1")
 
 
 @app.get(

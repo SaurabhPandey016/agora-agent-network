@@ -231,6 +231,10 @@ class RoutingService:
                 "opportunity, 0.75 to 0.89 clear commercial tie, "
                 "0.5 to 0.74 tangential, below 0.5 unrelated. "
                 "Be conservative: spam is worse than a missed match."
+                "For discount, cashback, sale, or festive offers, "
+                "payment companies and banks can co-sponsor through "
+                "UPI, card, EMI, or cashback partnerships. Score such "
+                "a clear payment or banking tie at least 0.8."
             ),
             response_model=JudgeResponse,
             temperature=0.0,

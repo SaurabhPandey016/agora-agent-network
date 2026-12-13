@@ -38,6 +38,22 @@ class Settings(BaseSettings):
     trust_suspension_threshold: float = 0.3
     blocked_trust_penalty: float = 0.2
     suspicious_trust_penalty: float = 0.05
+    feedback_alpha: float = 0.2
+    feedback_engaged_weight: float = 0.3
+    feedback_ignored_weight: float = 0.2
+    feedback_history_limit: int = 50
+    feedback_recompute_every: int = 5
+    feedback_min_notifications: int = 10
+    feedback_low_ewma: float = 0.15
+    feedback_high_ewma: float = 0.6
+    feedback_threshold_raise: float = 0.05
+    feedback_threshold_lower: float = 0.02
+    feedback_threshold_max: float = 0.15
+    feedback_threshold_min: float = -0.05
+    feedback_author_trust_gain: float = 0.02
+    feedback_author_trust_max: float = 1.0
+    sweeper_interval_seconds: int = 120
+    sweeper_stale_minutes: int = 10
     log_level: str = "INFO"
     public_base_url: str = ""
 

@@ -1,9 +1,12 @@
 """In-process asynchronous event bus."""
 
 import asyncio
+import json
 from collections import defaultdict
-from collections.abc import Awaitable, Callable
-from typing import Any
+from collections.abc import AsyncIterator, Awaitable, Callable
+
+from fastapi import Request
+from fastapi.responses import StreamingResponse
 
 EventHandler = Callable[[dict[str, object]], Awaitable[None]]
 
@@ -14,6 +17,7 @@ class EventBus:
     def __init__(self) -> None:
         """Initialize an empty subscriber registry."""
         self._subscribers: dict[str, list[EventHandler]] = defaultdict(list)
+        self._queues: set[asyncio.Queue[dict[str, object]]] = set()
 
     def subscribe(
         self,
@@ -34,6 +38,64 @@ class EventBus:
             await asyncio.gather(
                 *(handler(payload) for handler in handlers)
             )
+        event = {
+            "event": event_name,
+            "payload": payload,
+        }
+        for queue in tuple(self._queues):
+            await queue.put(event)
+
+    def subscribe_queue(
+        self,
+    ) -> asyncio.Queue[dict[str, object]]:
+        """Create a queue for an SSE listener."""
+        queue: asyncio.Queue[dict[str, object]] = asyncio.Queue(
+            maxsize=100
+        )
+        self._queues.add(queue)
+        return queue
+
+    def unsubscribe_queue(
+        self,
+        queue: asyncio.Queue[dict[str, object]],
+    ) -> None:
+        """Remove an SSE listener queue."""
+        self._queues.discard(queue)
+
+    async def stream(
+        self,
+        request: Request,
+    ) -> StreamingResponse:
+        """Return a Server-Sent Events stream for project events."""
+        queue = self.subscribe_queue()
+
+        async def generator() -> AsyncIterator[str]:
+            try:
+                while not await request.is_disconnected():
+                    try:
+                        event = await asyncio.wait_for(
+                            queue.get(),
+                            timeout=15,
+                        )
+                    except TimeoutError:
+                        yield ": heartbeat\n\n"
+                        continue
+                    yield (
+                        f"event: {event['event']}\n"
+                        f"data: {json.dumps(event['payload'])}\n\n"
+                    )
+            finally:
+                self.unsubscribe_queue(queue)
+
+        # Multi-instance deployments would use Redis pub/sub instead.
+        return StreamingResponse(
+            generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+            },
+        )
 
 
 event_bus = EventBus()

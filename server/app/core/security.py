@@ -1,12 +1,15 @@
 """Cryptographic helpers for API keys and administrative access."""
 
 import hashlib
+import hmac
 import secrets
+from datetime import datetime, timezone
 from string import ascii_letters, digits
 
 API_KEY_PREFIX = "agr_live_"
 API_KEY_RANDOM_LENGTH = 32
 WEBHOOK_SECRET_BYTES = 32
+WEBHOOK_REPLAY_WINDOW_SECONDS = 300
 _URLSAFE_ALPHABET = ascii_letters + digits + "-_"
 
 
@@ -34,3 +37,41 @@ def verify_admin_token(provided: str | None, expected: str) -> bool:
     if not provided or not expected:
         return False
     return secrets.compare_digest(provided, expected)
+
+
+def sign_payload(
+    webhook_secret: str,
+    timestamp: str,
+    raw_body: bytes,
+) -> str:
+    """Create an Agora HMAC-SHA256 webhook signature."""
+    message = timestamp.encode("ascii") + b"." + raw_body
+    digest = hmac.new(
+        webhook_secret.encode("utf-8"),
+        message,
+        hashlib.sha256,
+    ).hexdigest()
+    return f"sha256={digest}"
+
+
+def verify_signature(
+    webhook_secret: str,
+    timestamp: str,
+    raw_body: bytes,
+    signature: str,
+    now: datetime | None = None,
+) -> bool:
+    """Validate a webhook signature and reject stale timestamps."""
+    try:
+        sent_at = datetime.fromtimestamp(
+            int(timestamp),
+            tz=timezone.utc,
+        )
+    except (TypeError, ValueError, OverflowError):
+        return False
+    current = now or datetime.now(timezone.utc)
+    age = abs((current - sent_at).total_seconds())
+    if age > WEBHOOK_REPLAY_WINDOW_SECONDS:
+        return False
+    expected = sign_payload(webhook_secret, timestamp, raw_body)
+    return secrets.compare_digest(signature, expected)
