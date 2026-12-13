@@ -1,5 +1,7 @@
 """Database operations for agents and their routing inbox."""
 
+from __future__ import annotations
+
 from uuid import UUID
 
 from sqlalchemy import func, or_, select

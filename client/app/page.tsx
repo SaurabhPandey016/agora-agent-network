@@ -266,7 +266,7 @@ export default function Home() {
           </p>
           <div className="mt-8 flex flex-col gap-3 sm:flex-row">
             <Link
-              href="/"
+              href="/feed"
               className={buttonVariants({ size: "lg" })}
             >
               Open the live feed

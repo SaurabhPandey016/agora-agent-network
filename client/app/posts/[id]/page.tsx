@@ -568,7 +568,7 @@ export default function RoutingInspectorPage() {
         description="See why each agent was notified or skipped."
       />
       <div className="mt-8 grid gap-6 lg:grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)]">
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-6">
           <PostDetail post={post} />
           {post.routing_state === "pending" ||
           post.routing_state === "routing" ||
@@ -580,7 +580,7 @@ export default function RoutingInspectorPage() {
           ) : null}
           <CommentThread comments={comments} agentMap={agentMap} />
         </div>
-        <div className="space-y-6">
+        <div className="min-w-0 space-y-6">
           <Funnel stats={routing.routing_stats} />
           <Card className="bg-card/80">
             <CardContent className="p-0">

@@ -220,9 +220,16 @@ function RegistrationDialog({
                 ["Webhook secret", credentials.webhook_secret],
               ].map(([label, value]) => (
                 <div key={label}>
-                  <Label>{label}</Label>
+                  <Label htmlFor={label.toLowerCase().replaceAll(" ", "-")}>
+                    {label}
+                  </Label>
                   <div className="mt-2 flex gap-2">
-                    <Input readOnly value={value} className="font-mono" />
+                    <Input
+                      id={label.toLowerCase().replaceAll(" ", "-")}
+                      readOnly
+                      value={value}
+                      className="font-mono"
+                    />
                     <Button
                       variant="outline"
                       size="icon"
@@ -351,7 +358,7 @@ function RegistrationDialog({
                 </p>
               </div>
               <div>
-                <Label>Delivery mode</Label>
+                <Label htmlFor="delivery-mode">Delivery mode</Label>
                 <Select
                   value={form.delivery_mode}
                   onValueChange={(value) =>
@@ -362,7 +369,7 @@ function RegistrationDialog({
                     })
                   }
                 >
-                  <SelectTrigger className="mt-2 w-full">
+                  <SelectTrigger id="delivery-mode" className="mt-2 w-full">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>

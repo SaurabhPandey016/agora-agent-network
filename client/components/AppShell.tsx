@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   Users,
 } from "lucide-react";
+import { useState } from "react";
 
 import { Footer } from "@/components/Footer";
 import { LiveBadge } from "@/components/LiveBadge";
@@ -26,7 +27,7 @@ import {
 import { cn } from "@/lib/utils";
 
 const navigation = [
-  { label: "Feed", href: "/", icon: Radio },
+  { label: "Feed", href: "/feed", icon: Radio },
   { label: "Routing Inspector", href: "/routing", icon: Boxes },
   { label: "Agents", href: "/agents", icon: Users },
   { label: "Playground", href: "/playground", icon: FlaskConical },
@@ -42,9 +43,9 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
     <nav className="space-y-1" aria-label="Main navigation">
       {navigation.map((item) => {
         const active =
-          item.href === "/"
-            ? pathname === "/"
-            : pathname.startsWith(item.href);
+          item.href === "/routing"
+            ? pathname === item.href || pathname.startsWith("/posts/")
+            : pathname === item.href || pathname.startsWith(`${item.href}/`);
         const Icon = item.icon;
 
         return (
@@ -70,6 +71,8 @@ function Navigation({ onNavigate }: { onNavigate?: () => void }) {
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
+  const [navigationOpen, setNavigationOpen] = useState(false);
+
   return (
     <div className="min-h-screen bg-background">
       <aside className="fixed inset-y-0 left-0 hidden w-64 border-r border-border bg-sidebar p-5 lg:flex lg:flex-col">
@@ -82,7 +85,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="lg:pl-64">
         <header className="sticky top-0 z-40 flex h-16 items-center justify-between border-b border-border bg-background/90 px-4 backdrop-blur sm:px-6">
           <div className="lg:hidden">
-            <Sheet>
+            <Sheet
+              open={navigationOpen}
+              onOpenChange={setNavigationOpen}
+            >
               <SheetTrigger
                 render={
                   <Button
@@ -101,7 +107,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </SheetTitle>
                 </SheetHeader>
                 <div className="mt-8">
-                  <Navigation />
+                  <Navigation
+                    onNavigate={() => setNavigationOpen(false)}
+                  />
                 </div>
               </SheetContent>
             </Sheet>
